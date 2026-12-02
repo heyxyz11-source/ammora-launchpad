@@ -1,36 +1,155 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Ammora Launchpad Builder
+
+A functional, responsive web application integrated with the **Ammora SDK** for launching tokens and swapping on GIWA Sepolia testnet.
+
+## Features
+
+- **Wallet Connection**: MetaMask & Injected wallet support via wagmi
+- **Token Launch**: Create new tokens using Ammora V4 Launch Factory (Config ID: 6)
+- **Curve Swapping**: Buy/Sell tokens on ALC Segmented V3 bonding curves
+- **Config Explorer**: View Ammora V4 configuration details
+- **Responsive UI**: Built with Next.js 15, Tailwind CSS v4, TypeScript
+
+## Tech Stack
+
+- **Framework**: Next.js 15 (App Router)
+- **Styling**: Tailwind CSS v4
+- **Web3**: wagmi v2, viem, @ammora-protocol/sdk
+- **State**: TanStack Query (React Query)
+- **Language**: TypeScript
 
 ## Getting Started
 
-First, run the development server:
+### Prerequisites
+
+- Node.js 18+
+- pnpm (recommended) or npm
+- MetaMask browser extension
+- GIWA Sepolia testnet ETH (from faucet)
+
+### Installation
 
 ```bash
+# Clone the repository
+git clone https://github.com/YOUR_USERNAME/ammora-launchpad.git
+cd ammora-launchpad/ammora-launchpad-web
+
+# Install dependencies
+npm install
+
+# Run development server
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Add GIWA Sepolia to MetaMask
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- **Network Name**: GIWA Sepolia
+- **RPC URL**: https://sepolia-rpc.giwa.io
+- **Chain ID**: 91342
+- **Currency Symbol**: ETH
+- **Block Explorer**: https://sepolia-explorer.giwa.io
 
-## Learn More
+### Get Testnet ETH
 
-To learn more about Next.js, take a look at the following resources:
+Visit the [GIWA Sepolia Faucet](https://sepolia-faucet.giwa.io) to get testnet ETH.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Usage
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Launch a Token
 
-## Deploy on Vercel
+1. Connect your wallet (MetaMask)
+2. Fill in token details:
+   - **Name**: Full token name (e.g., "My Token")
+   - **Symbol**: Ticker symbol (e.g., "MTK")
+   - **Metadata URI**: IPFS link to token metadata
+   - **Creator Metadata URI**: Optional IPFS link for creator info
+   - **Config ID**: Use `6` for default GIWA config
+3. Click "Launch Token" and confirm transaction
+4. View transaction on [GIWA Explorer](https://sepolia-explorer.giwa.io)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Swap on Curve
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Get a curve address from a launched token
+2. Select **Buy** (ETH → tokens) or **Sell** (tokens → ETH)
+2. Enter amount in ETH
+3. Set slippage tolerance (default: 100 bps = 1%)
+4. Click "Buy Tokens" / "Sell Tokens" and confirm
+
+### View Ammora Config
+
+Click "Refresh Config" to fetch the current V4 config (ID: 6) from the registry.
+
+## Project Structure
+
+```
+src/
+├── app/
+│   ├── globals.css       # Tailwind v4 imports & theme
+│   ├── layout.tsx        # Root layout with providers
+│   └── page.tsx          # Main UI (wallet, launch, swap, config)
+├── lib/
+│   ├── ammora.ts         # Ammora SDK integration hooks
+│   └── providers.tsx     # Wagmi + QueryClient providers
+```
+
+## Build & Deploy
+
+### Production Build
+
+```bash
+npm run build
+```
+
+The build outputs to `.next/` and passes type checking.
+
+### Deploy to Vercel (Recommended)
+
+1. Push to GitHub
+2. Import project in [Vercel](https://vercel.com)
+3. Deploy - no additional config needed
+
+### Deploy to Netlify
+
+```bash
+npm run build
+# Deploy .next/ folder or use @netlify/plugin-nextjs
+```
+
+### Deploy to Any Node.js Host
+
+```bash
+npm run build
+npm start
+```
+
+## Environment Variables
+
+No required environment variables. The app uses public GIWA Sepolia RPC.
+
+Optional: Create `.env.local` for custom RPC:
+```
+NEXT_PUBLIC_RPC_URL=https://your-custom-rpc.com
+```
+
+## Ammora SDK Integration
+
+This app uses `@ammora-protocol/sdk` for:
+
+- `buildCreateAmmoraV4Launch` - Build launch calldata
+- `getAmmoraV4ConfigAtBlock` - Fetch V4 config snapshot
+- `buildALCSegmentedV3ExactInput` / `ExactOutput` - Build swap calldata
+
+Contract addresses from SDK's `giwaSepoliaAutoRouteAddresses` and `giwaSepoliaAtomicLaunchDeployment`.
+
+## Resources
+
+- [Ammora Launchpad Builder Docs](https://docs.ammora.org/#launchpad-builder)
+- [Ammora Protocol GitHub](https://github.com/ammora-protocol)
+- [GIWA Sepolia Explorer](https://sepolia-explorer.giwa.io)
+- [GIWA Sepolia Faucet](https://sepolia-faucet.giwa.io)
+
+## License
+
+MIT

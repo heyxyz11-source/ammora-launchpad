@@ -29,7 +29,7 @@ export default function Home() {
     symbol: "MTK",
     metadataURI: "ipfs://QmMetadata...",
     creatorMetadataURI: "",
-    tokenDecimals: 18,
+    tokenDecimals: 9,
     configId: 6,
   })
 
@@ -213,6 +213,23 @@ export default function Home() {
                 onChange={(e) => setLaunchForm({...launchForm, creatorMetadataURI: e.target.value})}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
                 placeholder="ipfs://QmCreator..."
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Token Decimals (max 9)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="9"
+                value={launchForm.tokenDecimals}
+                onChange={(e) => {
+                  const val = parseInt(e.target.value);
+                  setLaunchForm({...launchForm, tokenDecimals: isNaN(val) || val > 9 ? 9 : val})
+                }}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+                placeholder="9"
               />
             </div>
             <div>

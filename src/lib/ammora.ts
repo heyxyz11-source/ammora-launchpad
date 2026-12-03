@@ -1,6 +1,6 @@
 "use client"
 
-import { createPublicClient, createWalletClient, custom, http, defineChain, formatEther, parseEther, type Address, type Hex } from "viem"
+import { createPublicClient, createWalletClient, custom, http, defineChain, formatEther, parseEther, type Address, type Hex, decodeEventLog } from "viem"
 import { 
   buildCreateAmmoraV4Launch,
   getAmmoraV4ConfigAtBlock,
@@ -76,6 +76,41 @@ const CURVE_ABI = [
   },
 ];
 
+// createLaunchWithTokenConfig ABI (on ALCSegmentedFactoryV4)
+const CREATE_LAUNCH_ABI = [
+  {
+    type: "function",
+    name: "createLaunchWithTokenConfig",
+    inputs: [
+      { name: "name", type: "string" },
+      { name: "symbol", type: "string" },
+      { name: "metadataURI", type: "string" },
+      { name: "creatorMetadataURI_", type: "string" },
+      { name: "configId", type: "uint256" },
+      { name: "tokenDecimals", type: "uint8" },
+    ],
+    outputs: [{ name: "token", type: "address" }, { name: "curve", type: "address" }],
+    stateMutability: "payable",
+  },
+];
+
+// LaunchCreated event ABI (for parsing receipt logs)
+const LAUNCH_CREATED_EVENT_ABI = [
+  {
+    type: "event",
+    name: "LaunchCreated",
+    inputs: [
+      { indexed: true, name: "token", type: "address" },
+      { indexed: true, name: "curve", type: "address" },
+      { indexed: true, name: "creator", type: "address" },
+      { indexed: false, name: "configId", type: "uint256" },
+      { indexed: false, name: "configHash", type: "bytes32" },
+      { indexed: false, name: "protocolVersion", type: "uint16" },
+      { indexed: false, name: "metadataURI", type: "string" },
+    ],
+  },
+];
+
 // Public client for reads
 export const publicClient = createPublicClient({
   chain: giwaSepolia,
@@ -122,7 +157,7 @@ export function useAmmora() {
 
     try {
       const signerClient = createWalletClientWithSigner()
-      
+
       const configId = params.configId || DEFAULT_CONFIG_ID
 
       // Build the launch parameters (Omit<AmmoraV4RegisteredLaunch, "callback" | "callbackData">)
@@ -134,31 +169,50 @@ export function useAmmora() {
         tokenDecimals: params.tokenDecimals || 9,
       } as Omit<AmmoraV4RegisteredLaunch, "callback" | "callbackData">
 
-      // Use buildCreateAmmoraV4Launch to create the launch plan
+      // Use buildCreateAmmoraV4Launch to get the pool creation fee (value)
       const plan = buildCreateAmmoraV4Launch(launchParams, configId, POOL_CREATION_FEE)
 
-      // Send transaction
+      // Send transaction to createLaunchWithTokenConfig on ALCSegmentedFactoryV4
       const hash = await signerClient.writeContract({
         address: AMMORA_ADDRESSES.launchFactory,
-        abi: [
-          {
-            type: "function",
-            name: "createLaunch",
-            inputs: [
-              { name: "launch", type: "bytes" },
-              { name: "configId", type: "uint256" },
-            ],
-            outputs: [{ name: "", type: "address" }],
-            stateMutability: "payable",
-          },
+        abi: CREATE_LAUNCH_ABI,
+        functionName: "createLaunchWithTokenConfig",
+        args: [
+          params.name,
+          params.symbol,
+          params.metadataURI,
+          params.creatorMetadataURI || "",
+          configId,
+          BigInt(params.tokenDecimals || 9),
         ],
-        functionName: "createLaunch",
-        args: [plan.data, configId],
         value: plan.value,
       } as any)
 
+      // Wait for receipt and parse LaunchCreated event for curve address
+      const receipt = await publicClient.waitForTransactionReceipt({ hash })
+
+      let tokenAddress: Address | null = null
+      let curveAddress: Address | null = null
+
+      for (const log of receipt.logs) {
+        try {
+          const decoded = decodeEventLog({
+            abi: LAUNCH_CREATED_EVENT_ABI,
+            data: log.data as Hex,
+            topics: log.topics as Hex[],
+          })
+          if (decoded.eventName === "LaunchCreated") {
+            tokenAddress = decoded.args.token as Address
+            curveAddress = decoded.args.curve as Address
+            break
+          }
+        } catch {
+          // Not a LaunchCreated event, skip
+        }
+      }
+
       setSuccess(`Token launch submitted! Tx: ${hash}`)
-      return { hash, plan }
+      return { hash, plan, tokenAddress, curveAddress }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Launch failed"
       setError(msg)

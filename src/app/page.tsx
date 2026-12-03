@@ -12,10 +12,10 @@ export default function Home() {
   const { disconnect } = useDisconnect()
   const chainId = useChainId()
   const { data: balance } = useBalance({ address })
-  const { 
-    isLoading, 
-    error, 
-    success, 
+  const {
+    isLoading,
+    error,
+    success,
     clearMessages,
     launchToken,
     swapOnCurve,
@@ -47,7 +47,7 @@ export default function Home() {
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      await launchToken({
+      const result = await launchToken({
         name: launchForm.name,
         symbol: launchForm.symbol,
         metadataURI: launchForm.metadataURI,
@@ -55,6 +55,11 @@ export default function Home() {
         tokenDecimals: launchForm.tokenDecimals,
         configId: BigInt(launchForm.configId),
       })
+
+      // Auto-fill swap form with launched curve address
+      if (result.curveAddress) {
+        setSwapForm({...swapForm, curveAddress: result.curveAddress})
+      }
     } catch (err) {
       console.error("Launch failed:", err)
     }

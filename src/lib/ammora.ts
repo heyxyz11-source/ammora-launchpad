@@ -26,24 +26,22 @@ export const giwaSepolia = defineChain({
   testnet: true,
 })
 
-// Contract addresses from Ammora SDK (giwaSepoliaAutoRouteAddresses & giwaSepoliaAtomicLaunchDeployment)
+// Contract addresses from Ammora SDK (giwaSepoliaPermissionless deployment)
 export const AMMORA_ADDRESSES = {
-  // From giwaSepoliaAutoRouteAddresses
-  registry: "0xCCa3e38eAa4F00e43599646a75CcA164B97cC4eB" as Address,
-  launchFactory: "0x35353a2Dab7426EcCAe6f5FB267702a542ab68fA" as Address,
-  // From giwaSepoliaAtomicLaunchDeployment.contracts
-  configRegistry: "0x6d043014972b87406C4757a5f2d655A24e0b0aF9" as Address,
-  graduationAdapter: "0xF1A0f23036Aae88EEcecd1D9205Dd78c388fe263" as Address,
-  feePolicy: "0x17B44C14F640fD429740FA3220f47a567c62725C" as Address,
-  tokenImplementation: "0xdc578698C39E874eE5df1e12FD68F9ad38A4b4CA" as Address,
-  curveImplementation: "0x014133029714f185D976549Dd4Ea2d6Aca9EC031" as Address,
+  registry: "0xd7e454ff6232158162b9a2fc498dda2c8d76abf9" as Address,
+  launchFactory: "0x1a30507113c5f3bc1b0d740b69548b499ebf83cf" as Address,
+  configRegistry: "0xd7e454ff6232158162b9a2fc498dda2c8d76abf9" as Address,
+  graduationAdapter: "0xf7880b7430a7a3b41329f9b716c766fd3ff6fee3" as Address,
+  feePolicy: "0xffab5d41c63fa83aa01b33059c325a7137adf9a0" as Address,
+  tokenImplementation: "0x076b0e8338454f4d8b5a7ce03522c8aa6757cd86" as Address,
+  curveImplementation: "0x1476aa81d21a475274436806b4cea8fe476e1363" as Address,
 }
 
-// Default Config ID for GIWA
+// Default Config ID for GIWA (ID 6 verified as enabled on correct registry)
 export const DEFAULT_CONFIG_ID = 6n
 
-// Pool creation fee (in wei) - typical value for testnet
-export const POOL_CREATION_FEE = parseEther("0.001") // 0.001 ETH
+// Pool creation fee (in wei) - contract returns 0 for this curve on GIWA Sepolia
+export const POOL_CREATION_FEE = 0n
 
 // Curve contract ABI for swap functions
 const CURVE_ABI = [

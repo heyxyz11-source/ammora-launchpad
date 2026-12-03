@@ -47,9 +47,34 @@ export const POOL_CREATION_FEE = parseEther("0.001") // 0.001 ETH
 
 // Curve contract ABI for swap functions
 const CURVE_ABI = [
-  "function buyExactIn(uint256 amountIn, uint256 minAmountOut, bool baseForQuote, bool allowPartialFill, address recipient, uint256 deadline) external returns (uint256)",
-  "function sellExactIn(uint256 amountIn, uint256 minAmountOut, bool baseForQuote, address recipient, uint256 deadline) external returns (uint256)",
-]
+  {
+    type: "function",
+    name: "buyExactIn",
+    inputs: [
+      { name: "amountIn", type: "uint256" },
+      { name: "minAmountOut", type: "uint256" },
+      { name: "baseForQuote", type: "bool" },
+      { name: "allowPartialFill", type: "bool" },
+      { name: "recipient", type: "address" },
+      { name: "deadline", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "uint256" }],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "sellExactIn",
+    inputs: [
+      { name: "amountIn", type: "uint256" },
+      { name: "minAmountOut", type: "uint256" },
+      { name: "baseForQuote", type: "bool" },
+      { name: "recipient", type: "address" },
+      { name: "deadline", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "uint256" }],
+    stateMutability: "nonpayable",
+  },
+];
 
 // Public client for reads
 export const publicClient = createPublicClient({
@@ -106,7 +131,7 @@ export function useAmmora() {
         symbol: params.symbol,
         metadataURI: params.metadataURI,
         creatorMetadataURI: params.creatorMetadataURI || "",
-        tokenDecimals: params.tokenDecimals || 18,
+        tokenDecimals: params.tokenDecimals || 9,
       } as Omit<AmmoraV4RegisteredLaunch, "callback" | "callbackData">
 
       // Use buildCreateAmmoraV4Launch to create the launch plan
@@ -116,7 +141,16 @@ export function useAmmora() {
       const hash = await signerClient.writeContract({
         address: AMMORA_ADDRESSES.launchFactory,
         abi: [
-          "function createLaunch(bytes calldata launch, uint256 configId) external payable returns (address)"
+          {
+            type: "function",
+            name: "createLaunch",
+            inputs: [
+              { name: "launch", type: "bytes" },
+              { name: "configId", type: "uint256" },
+            ],
+            outputs: [{ name: "", type: "address" }],
+            stateMutability: "payable",
+          },
         ],
         functionName: "createLaunch",
         args: [plan.data, configId],

@@ -5,8 +5,6 @@ import { bigIntToString } from "@/lib/bigint-safe"
 import { 
   buildCreateAmmoraV4Launch,
   getAmmoraV4ConfigAtBlock,
-  buildALCSegmentedV3ExactInput,
-  buildALCSegmentedV3ExactOutput,
   type AmmoraV4RegisteredLaunch,
 } from "@ammora-protocol/sdk"
 import { useAccount, useWalletClient } from "wagmi"
@@ -44,33 +42,103 @@ export const DEFAULT_CONFIG_ID = 6n
 // Pool creation fee (in wei) - contract returns 0 for this curve on GIWA Sepolia
 export const POOL_CREATION_FEE = 0n
 
-// Curve contract ABI for swap functions
-const CURVE_ABI = [
+// ALC Segmented bonding curve ABI — V4 (the curve type deployed by
+// ALCSegmentedFactoryV4 at launch). Verified on-chain against the GIWA
+// Sepolia curve implementation: swap entry point is swapExactInput,
+// nonpayable, settling in the ERC-20 quote token (WETH on GIWA Sepolia):
+//   baseForQuote = false -> spend quote (WETH) for base  (BUY)
+//   baseForQuote = true  -> spend base for quote (WETH)  (SELL)
+const SEGMENTED_CURVE_V4_ABI = [
   {
     type: "function",
-    name: "buyExactIn",
+    name: "swapExactInput",
     inputs: [
-      { name: "amountIn", type: "uint256" },
-      { name: "minAmountOut", type: "uint256" },
+      { name: "includedAmountIn", type: "uint256" },
+      { name: "minimumAmountOut", type: "uint256" },
       { name: "baseForQuote", type: "bool" },
       { name: "allowPartialFill", type: "bool" },
       { name: "recipient", type: "address" },
       { name: "deadline", type: "uint256" },
     ],
-    outputs: [{ name: "", type: "uint256" }],
+    outputs: [
+      {
+        name: "result",
+        type: "tuple",
+        components: [
+          { name: "amountIn", type: "uint256" },
+          { name: "amountOut", type: "uint256" },
+          { name: "amountLeft", type: "uint256" },
+          { name: "nextSqrtPrice", type: "uint128" },
+        ],
+      },
+    ],
     stateMutability: "nonpayable",
   },
   {
     type: "function",
-    name: "sellExactIn",
+    name: "baseToken",
+    inputs: [],
+    outputs: [{ type: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "quoteToken",
+    inputs: [],
+    outputs: [{ type: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "status",
+    inputs: [],
+    outputs: [{ type: "uint8" }],
+    stateMutability: "view",
+  },
+];
+
+// Minimal ERC-20 surface (approve/allowance) — same shape on WETH and the
+// launch base token.
+const ERC20_ABI = [
+  {
+    type: "function",
+    name: "approve",
     inputs: [
-      { name: "amountIn", type: "uint256" },
-      { name: "minAmountOut", type: "uint256" },
-      { name: "baseForQuote", type: "bool" },
-      { name: "recipient", type: "address" },
-      { name: "deadline", type: "uint256" },
+      { name: "spender", type: "address" },
+      { name: "amount", type: "uint256" },
     ],
-    outputs: [{ name: "", type: "uint256" }],
+    outputs: [{ type: "bool" }],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "allowance",
+    inputs: [
+      { name: "owner", type: "address" },
+      { name: "spender", type: "address" },
+    ],
+    outputs: [{ type: "uint256" }],
+    stateMutability: "view",
+  },
+];
+
+// WETH9-style wrapped-native ABI. GIWA Sepolia WETH address comes from the
+// SDK giwaSepoliaPermissionless deployment (wrappedNative).
+export const GIWA_WETH = "0x4200000000000000000000000000000000000006" as Address
+const WETH_ABI = [
+  ...ERC20_ABI,
+  {
+    type: "function",
+    name: "deposit",
+    inputs: [],
+    outputs: [],
+    stateMutability: "payable",
+  },
+  {
+    type: "function",
+    name: "withdraw",
+    inputs: [{ name: "wad", type: "uint256" }],
+    outputs: [],
     stateMutability: "nonpayable",
   },
 ];
@@ -212,43 +280,107 @@ export function useAmmora() {
     }
   }, [address, walletClient])
 
-  // Swap on curve (buy/sell) using ALC segmented V3
+  // Swap on the ALC segmented V4 bonding curve. Flow (verified on-chain):
+  //   BUY  = [approve WETH if needed] -> WETH.deposit() with explicit
+  //          msg.value = amountIn (native ETH is never sent as 0) ->
+  //          curve.swapExactInput(amountIn, minOut, baseForQuote=false, ...)
+  //   SELL = [approve base token if needed] ->
+  //          curve.swapExactInput(baseIn, minOut, baseForQuote=true, ...)
+  //          proceeds arrive as WETH.
   const swapOnCurve = useCallback(async (params: SwapParams) => {
     setIsLoading(true)
     setError(null)
     setSuccess(null)
 
-    if (!walletClient) throw new Error("Wallet not connected")
-
+    const hashes: Hex[] = []
     try {
+      if (!walletClient) throw new Error("Wallet not connected")
+      if (!address) throw new Error("Wallet address missing")
+
+      // Slippage tolerance in bps, clamped to a sane 1..10000 range so the
+      // BigInt math below can never go negative or overflow the scale.
+      const slippageBps = BigInt(Math.min(Math.max(Math.round(params.slippageBps), 1), 10000))
+      // Minimum output = input reduced by the slippage tolerance (floor).
+      const minOut = params.amountIn * (10000n - slippageBps) / 10000n
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 1800) // 30 minutes
 
       if (params.isBuy) {
-        // Build buy exact in calldata with slippage
-        const minAmountOut = params.amountIn * (10000n - BigInt(params.slippageBps)) / 10000n
-        
+        // 1) Ensure the curve may pull the WETH we deposit next.
+        const allowance = await publicClient.readContract({
+          address: GIWA_WETH,
+          abi: WETH_ABI,
+          functionName: "allowance",
+          args: [address, params.curveAddress as Address],
+        })
+        if (allowance < params.amountIn) {
+          const h = await walletClient.writeContract({
+            address: GIWA_WETH,
+            abi: WETH_ABI,
+            functionName: "approve",
+            args: [params.curveAddress as Address, params.amountIn],
+          })
+          hashes.push(h)
+          await publicClient.waitForTransactionReceipt({ hash: h })
+        }
+
+        // 2) Wrap native ETH -> WETH. This call carries the ETH value
+        //    explicitly (msg.value = amountIn), so a buy is never sent
+        //    with 0 ETH.
+        const wrapHash = await walletClient.writeContract({
+          address: GIWA_WETH,
+          abi: WETH_ABI,
+          functionName: "deposit",
+          value: params.amountIn,
+        })
+        hashes.push(wrapHash)
+        await publicClient.waitForTransactionReceipt({ hash: wrapHash })
+
+        // 3) Spend WETH (quote) for the launch token (base).
         const hash = await walletClient.writeContract({
           address: params.curveAddress as Address,
-          abi: CURVE_ABI,
-          functionName: "buyExactIn",
-          args: [params.amountIn, minAmountOut, true, true, address!, deadline],
+          abi: SEGMENTED_CURVE_V4_ABI,
+          functionName: "swapExactInput",
+          args: [params.amountIn, minOut, false, true, address, deadline],
         })
+        hashes.push(hash)
 
-        setSuccess(`Buy swap submitted! Tx: ${hash}`)
-        return { hash }
+        setSuccess(`Buy swap submitted! Wrap: ${wrapHash} | Swap: ${hash}`)
+        return { hashes }
       } else {
-        // Build sell exact in calldata with slippage
-        const minAmountOut = params.amountIn * (10000n - BigInt(params.slippageBps)) / 10000n
-        
+        // 1) Ensure the curve may pull the base tokens being sold.
+        const baseToken = await publicClient.readContract({
+          address: params.curveAddress as Address,
+          abi: SEGMENTED_CURVE_V4_ABI,
+          functionName: "baseToken",
+        })
+        const allowance = await publicClient.readContract({
+          address: baseToken,
+          abi: WETH_ABI,
+          functionName: "allowance",
+          args: [address, params.curveAddress as Address],
+        })
+        if (allowance < params.amountIn) {
+          const h = await walletClient.writeContract({
+            address: baseToken,
+            abi: WETH_ABI,
+            functionName: "approve",
+            args: [params.curveAddress as Address, params.amountIn],
+          })
+          hashes.push(h)
+          await publicClient.waitForTransactionReceipt({ hash: h })
+        }
+
+        // 2) Sell base for WETH (quote). Proceeds arrive as WETH.
         const hash = await walletClient.writeContract({
           address: params.curveAddress as Address,
-          abi: CURVE_ABI,
-          functionName: "sellExactIn",
-          args: [params.amountIn, minAmountOut, true, address!, deadline],
+          abi: SEGMENTED_CURVE_V4_ABI,
+          functionName: "swapExactInput",
+          args: [params.amountIn, minOut, true, false, address, deadline],
         })
+        hashes.push(hash)
 
-        setSuccess(`Sell swap submitted! Tx: ${hash}`)
-        return { hash }
+        setSuccess(`Sell swap submitted! Swap: ${hash} | Proceeds: WETH ${GIWA_WETH}`)
+        return { hashes }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Swap failed"

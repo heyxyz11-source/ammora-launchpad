@@ -272,7 +272,7 @@ export default function Home() {
 
         {/* Swap on Curve */}
         <section className="mb-8 p-6 bg-white dark:bg-gray-800 rounded-lg shadow">
-          <h2 className="text-xl font-semibold mb-4">Swap on Curve (ALC Segmented V3)</h2>
+          <h2 className="text-xl font-semibold mb-4">Swap on Curve (ALC Segmented V4)</h2>
           <form onSubmit={handleSwap} className="space-y-4 max-w-md">
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -308,7 +308,7 @@ export default function Home() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Amount In (ETH)
+                Amount In (ETH for Buy / tokens for Sell)
               </label>
               <input
                 type="number"

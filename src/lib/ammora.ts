@@ -285,13 +285,36 @@ export function useAmmora() {
     }
   }, [address, walletClient])
 
-  // Swap on the ALC segmented V4 bonding curve. Flow (verified on-chain):
+  // Swap on the ALC segmented V4 bonding curve. Flow (verified on-chain,
+  // GIWA Sepolia, Dec 2026):
   //   BUY  = [approve WETH if needed] -> WETH.deposit() with explicit
   //          msg.value = amountIn (native ETH is never sent as 0) ->
-  //          curve.swapExactInput(amountIn, minOut, baseForQuote=false, ...)
-  //   SELL = [approve base token if needed] ->
-  //          curve.swapExactInput(baseIn, minOut, baseForQuote=true, ...)
-  //          proceeds arrive as WETH.
+  //          quote via simulated swapExactInput(minOut=0) -> swap with the
+  //          quoted minOut (baseForQuote=false).
+  //   SELL = [approve base token if needed] -> quote -> swapExactInput(
+  //          baseIn, minOut, baseForQuote=true, ...); proceeds arrive as WETH.
+  // Quoting is mandatory: the curve settles each side in its own decimal
+  // scale (base 9 dec vs WETH 18 dec) and at its own price, so a minOut
+  // derived from the input amount reverts (e.g. 9e14 vs ~5e5 actual output).
+  const quoteSwap = useCallback(
+    async (opts: { curve: Address; amountIn: bigint; baseForQuote: boolean; deadline: bigint }) => {
+      const sim = await publicClient.simulateContract({
+        address: opts.curve,
+        abi: SEGMENTED_CURVE_V4_ABI,
+        functionName: "swapExactInput",
+        args: [opts.amountIn, 0n, opts.baseForQuote, !opts.baseForQuote, address!, opts.deadline],
+        account: address!,
+      })
+      const result = sim.result as unknown
+      const amountOut = Array.isArray(result)
+        ? BigInt((result as [bigint, bigint, bigint, bigint])[1])
+        : BigInt((result as { amountOut: bigint }).amountOut)
+      if (amountOut <= 0n) throw new Error("Curve quote returned 0 — increase the amount.")
+      return amountOut
+    },
+    [publicClient, address],
+  )
+
   const swapOnCurve = useCallback(async (params: SwapParams) => {
     setIsLoading(true)
     setError(null)
@@ -300,18 +323,16 @@ export function useAmmora() {
     const hashes: Hex[] = []
     try {
       if (!walletClient)
-      throw new Error(
-        address
-          ? "Wallet is connected but not on GIWA Sepolia (91342) — use the 'switch to GIWA Sepolia' button in the Wallet Connection section, then retry."
-          : "Wallet not connected",
-      )
+        throw new Error(
+          address
+            ? "Wallet is connected but not on GIWA Sepolia (91342) — use the 'switch to GIWA Sepolia' button in the Wallet Connection section, then retry."
+            : "Wallet not connected",
+        )
       if (!address) throw new Error("Wallet address missing")
 
       // Slippage tolerance in bps, clamped to a sane 1..10000 range so the
       // BigInt math below can never go negative or overflow the scale.
       const slippageBps = BigInt(Math.min(Math.max(Math.round(params.slippageBps), 1), 10000))
-      // Minimum output = input reduced by the slippage tolerance (floor).
-      const minOut = params.amountIn * (10000n - slippageBps) / 10000n
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 1800) // 30 minutes
 
       if (params.isBuy) {
@@ -345,7 +366,16 @@ export function useAmmora() {
         hashes.push(wrapHash)
         await publicClient.waitForTransactionReceipt({ hash: wrapHash })
 
-        // 3) Spend WETH (quote) for the launch token (base).
+        // 3) Quote the curve now that the WETH is in the balance, then
+        //    spend WETH (quote) for the launch token (base) with a
+        //    slippage-protected minimum output in base-token units.
+        const quotedOut = await quoteSwap({
+          curve: params.curveAddress as Address,
+          amountIn: params.amountIn,
+          baseForQuote: false,
+          deadline,
+        })
+        const minOut = (quotedOut * (10000n - slippageBps)) / 10000n
         const hash = await walletClient.writeContract({
           address: params.curveAddress as Address,
           abi: SEGMENTED_CURVE_V4_ABI,
@@ -354,7 +384,7 @@ export function useAmmora() {
         })
         hashes.push(hash)
 
-        setSuccess(`Buy swap submitted! Wrap: ${wrapHash} | Swap: ${hash}`)
+        setSuccess(`Buy swap submitted! MinOut: ${minOut} | Wrap: ${wrapHash} | Swap: ${hash}`)
         return { hashes }
       } else {
         // 1) Ensure the curve may pull the base tokens being sold.
@@ -380,7 +410,14 @@ export function useAmmora() {
           await publicClient.waitForTransactionReceipt({ hash: h })
         }
 
-        // 2) Sell base for WETH (quote). Proceeds arrive as WETH.
+        // 2) Quote, then sell base for WETH (quote). Proceeds arrive as WETH.
+        const quotedOut = await quoteSwap({
+          curve: params.curveAddress as Address,
+          amountIn: params.amountIn,
+          baseForQuote: true,
+          deadline,
+        })
+        const minOut = (quotedOut * (10000n - slippageBps)) / 10000n
         const hash = await walletClient.writeContract({
           address: params.curveAddress as Address,
           abi: SEGMENTED_CURVE_V4_ABI,
@@ -389,7 +426,9 @@ export function useAmmora() {
         })
         hashes.push(hash)
 
-        setSuccess(`Sell swap submitted! Swap: ${hash} | Proceeds: WETH ${GIWA_WETH}`)
+        setSuccess(
+          `Sell swap submitted (min out ≈ ${(Number(minOut) / 1e18).toFixed(6)} WETH). Swap: ${hash} | Proceeds: WETH ${GIWA_WETH}`,
+        )
         return { hashes }
       }
     } catch (err) {
@@ -399,7 +438,7 @@ export function useAmmora() {
     } finally {
       setIsLoading(false)
     }
-  }, [address, walletClient])
+  }, [address, walletClient, publicClient, quoteSwap])
 
   // Get config info
   const getConfig = useCallback(async (configId?: bigint) => {

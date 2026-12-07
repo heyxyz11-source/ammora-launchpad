@@ -213,7 +213,12 @@ export function useAmmora() {
     setError(null)
     setSuccess(null)
 
-    if (!walletClient) throw new Error("Wallet not connected")
+    if (!walletClient)
+      throw new Error(
+        address
+          ? "Wallet is connected but not on GIWA Sepolia (91342) — use the 'switch to GIWA Sepolia' button in the Wallet Connection section, then retry."
+          : "Wallet not connected",
+      )
 
     try {
       const configId = params.configId || DEFAULT_CONFIG_ID
@@ -294,7 +299,12 @@ export function useAmmora() {
 
     const hashes: Hex[] = []
     try {
-      if (!walletClient) throw new Error("Wallet not connected")
+      if (!walletClient)
+      throw new Error(
+        address
+          ? "Wallet is connected but not on GIWA Sepolia (91342) — use the 'switch to GIWA Sepolia' button in the Wallet Connection section, then retry."
+          : "Wallet not connected",
+      )
       if (!address) throw new Error("Wallet address missing")
 
       // Slippage tolerance in bps, clamped to a sane 1..10000 range so the

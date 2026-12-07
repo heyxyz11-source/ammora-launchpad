@@ -1,6 +1,6 @@
 "use client"
 
-import { useAccount, useConnect, useDisconnect, useBalance, useChainId } from "wagmi"
+import { useAccount, useConnect, useDisconnect, useBalance, useChainId, useSwitchChain } from "wagmi"
 import { useAmmora, useAmmoraRead } from "@/lib/ammora"
 import { safeJsonStringify } from "@/lib/bigint-safe"
 import { useState, useEffect } from "react"
@@ -12,6 +12,8 @@ export default function Home() {
   const { connect, connectors } = useConnect()
   const { disconnect } = useDisconnect()
   const chainId = useChainId()
+  const { switchChain, isPending: isSwitchingChain } = useSwitchChain()
+  const [chainNotice, setChainNotice] = useState<string | null>(null)
   const { data: balance } = useBalance({ address })
   const {
     isLoading,
@@ -53,6 +55,38 @@ export default function Home() {
   useEffect(() => {
     fetchConfig()
   }, [fetchConfig])
+
+  // Connect, then force the wallet onto GIWA Sepolia (91342). wagmi only
+  // builds a wallet client for chains present in the config — connecting
+  // while the wallet (e.g. Rabby) sits on another chain leaves
+  // useWalletClient() empty, so every launch/swap fails with
+  // "Wallet not connected" even though the UI shows connected.
+  const handleConnect = async (connector: any) => {
+    setChainNotice(null)
+    try {
+      await connect({ connector })
+    } catch (err) {
+      console.error("Connect failed:", err)
+    }
+    // The closure's chainId is stale right after connect resolves, so
+    // ask the connector for the chain the wallet actually landed on.
+    let actual: number | undefined
+    try {
+      actual = await (connector as any).getChainId?.()
+    } catch {
+      // ignore — fall back to attempting the switch
+    }
+    if (actual !== 91342) {
+      try {
+        await switchChain({ chainId: 91342 })
+      } catch (err) {
+        console.error("Chain switch failed:", err)
+        setChainNotice(
+          "Wallet connected but not on GIWA Sepolia. Add the chain in your wallet (chainId 91342, RPC https://sepolia-rpc.giwa.io, symbol ETH) or use the switch button, then retry.",
+        )
+      }
+    }
+  }
 
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -113,9 +147,26 @@ export default function Home() {
                 <span className="text-green-600 dark:text-green-400 font-mono text-sm">
                   Connected: {address?.slice(0, 6)}...{address?.slice(-4)}
                 </span>
-                <span className="text-gray-600 dark:text-gray-400 text-sm">
-                  Chain: {chainId === 91342 ? "GIWA Sepolia" : `Unknown (${chainId})`}
-                </span>
+                {chainId === 91342 ? (
+                  <span className="text-gray-600 dark:text-gray-400 text-sm">
+                    Chain: GIWA Sepolia
+                  </span>
+                ) : (
+                  <button
+                    onClick={() =>
+                      switchChain({ chainId: 91342 }).catch((e) => {
+                        console.error("Chain switch failed:", e)
+                        setChainNotice(
+                          "Chain switch failed — make sure GIWA Sepolia (91342, RPC https://sepolia-rpc.giwa.io) is added to your wallet.",
+                        )
+                      })
+                    }
+                    disabled={isSwitchingChain}
+                    className="px-3 py-1 bg-yellow-600 text-white rounded hover:bg-yellow-700 transition text-sm disabled:opacity-50"
+                  >
+                    {isSwitchingChain ? "Switching…" : `Wrong chain (${chainId}) — switch to GIWA Sepolia`}
+                  </button>
+                )}
                 {balance && (
                   <span className="text-gray-600 dark:text-gray-400 text-sm">
                     Balance: {parseFloat(formatEther(balance.value)).toFixed(4)} ETH
@@ -134,7 +185,7 @@ export default function Home() {
                 {connectors.map((connector) => (
                   <button
                     key={connector.id}
-                    onClick={() => connect({ connector })}
+                    onClick={() => handleConnect(connector)}
                     disabled={isConnecting}
                     className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition disabled:opacity-50"
                   >
@@ -145,6 +196,18 @@ export default function Home() {
             )}
           </div>
         </section>
+
+        {chainNotice && (
+          <div className="mb-6 p-4 rounded-lg bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-500/40 text-yellow-700 dark:text-yellow-300 text-sm flex justify-between items-center">
+            <span>{chainNotice}</span>
+            <button
+              onClick={() => setChainNotice(null)}
+              className="ml-3 hover:underline text-xs shrink-0"
+            >
+              dismiss
+            </button>
+          </div>
+        )}
 
         {/* Messages */}
         {(error || success) && (

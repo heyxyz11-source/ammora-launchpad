@@ -1,6 +1,7 @@
 "use client"
 
-import { createPublicClient, createWalletClient, custom, http, defineChain, formatEther, parseEther, type Address, type Hex, decodeEventLog } from "viem"
+import { createPublicClient, http, defineChain, formatEther, parseEther, type Address, type Hex, decodeEventLog } from "viem"
+import { bigIntToString } from "@/lib/bigint-safe"
 import { 
   buildCreateAmmoraV4Launch,
   getAmmoraV4ConfigAtBlock,
@@ -138,24 +139,15 @@ export function useAmmora() {
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
 
-  const createWalletClientWithSigner = useCallback(() => {
-    if (!walletClient) throw new Error("Wallet not connected")
-    return createWalletClient({
-      account: address!,
-      chain: giwaSepolia,
-      transport: custom(window.ethereum!),
-    })
-  }, [walletClient, address])
-
   // Launch a new token using Ammora V4 launch
   const launchToken = useCallback(async (params: LaunchTokenParams) => {
     setIsLoading(true)
     setError(null)
     setSuccess(null)
 
-    try {
-      const signerClient = createWalletClientWithSigner()
+    if (!walletClient) throw new Error("Wallet not connected")
 
+    try {
       const configId = params.configId || DEFAULT_CONFIG_ID
 
       // Build the launch parameters (Omit<AmmoraV4RegisteredLaunch, "callback" | "callbackData">)
@@ -171,7 +163,7 @@ export function useAmmora() {
       const plan = buildCreateAmmoraV4Launch(launchParams, configId, POOL_CREATION_FEE)
 
       // Send transaction to createLaunchWithTokenConfig on ALCSegmentedFactoryV4
-      const hash = await signerClient.writeContract({
+      const hash = await walletClient.writeContract({
         address: AMMORA_ADDRESSES.launchFactory,
         abi: CREATE_LAUNCH_ABI,
         functionName: "createLaunchWithTokenConfig",
@@ -218,7 +210,7 @@ export function useAmmora() {
     } finally {
       setIsLoading(false)
     }
-  }, [address, createWalletClientWithSigner])
+  }, [address, walletClient])
 
   // Swap on curve (buy/sell) using ALC segmented V3
   const swapOnCurve = useCallback(async (params: SwapParams) => {
@@ -226,15 +218,16 @@ export function useAmmora() {
     setError(null)
     setSuccess(null)
 
+    if (!walletClient) throw new Error("Wallet not connected")
+
     try {
-      const signerClient = createWalletClientWithSigner()
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 1800) // 30 minutes
 
       if (params.isBuy) {
         // Build buy exact in calldata with slippage
         const minAmountOut = params.amountIn * (10000n - BigInt(params.slippageBps)) / 10000n
         
-        const hash = await signerClient.writeContract({
+        const hash = await walletClient.writeContract({
           address: params.curveAddress as Address,
           abi: CURVE_ABI,
           functionName: "buyExactIn",
@@ -247,7 +240,7 @@ export function useAmmora() {
         // Build sell exact in calldata with slippage
         const minAmountOut = params.amountIn * (10000n - BigInt(params.slippageBps)) / 10000n
         
-        const hash = await signerClient.writeContract({
+        const hash = await walletClient.writeContract({
           address: params.curveAddress as Address,
           abi: CURVE_ABI,
           functionName: "sellExactIn",
@@ -264,7 +257,7 @@ export function useAmmora() {
     } finally {
       setIsLoading(false)
     }
-  }, [address, createWalletClientWithSigner])
+  }, [address, walletClient])
 
   // Get config info
   const getConfig = useCallback(async (configId?: bigint) => {
@@ -307,7 +300,8 @@ export function useAmmoraRead() {
         configId,
         BigInt((await publicClient.getBlockNumber()) - 1n),
       )
-      setConfig(result)
+      // Normalize any bigint to a string so React state stays JSON-safe.
+      setConfig(bigIntToString(result))
       return result
     } catch (err) {
       console.error("Fetch config failed:", err)

@@ -5,6 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { metaMask, injected } from "wagmi/connectors"
 import { giwaSepolia } from "@/lib/ammora"
 import { ReactNode } from "react"
+import { installBigIntJsonGuard } from "@/lib/bigint-safe"
+
+// Make JSON.stringify BigInt-tolerant (viem/wagmi/SDK state contains native
+// bigint) before any chain state is rendered or logged.
+installBigIntJsonGuard()
 
 const queryClient = new QueryClient()
 

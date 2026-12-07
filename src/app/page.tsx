@@ -2,6 +2,7 @@
 
 import { useAccount, useConnect, useDisconnect, useBalance, useChainId } from "wagmi"
 import { useAmmora, useAmmoraRead } from "@/lib/ammora"
+import { safeJsonStringify } from "@/lib/bigint-safe"
 import { useState, useEffect } from "react"
 import Link from "next/link"
 import { parseEther, formatEther } from "viem"
@@ -23,6 +24,15 @@ export default function Home() {
     publicClient,
   } = useAmmora()
   const { config: ammoraConfig, loading: configLoading, fetchConfig } = useAmmoraRead()
+
+  // Only render wallet/window-dependent UI after the client has mounted, so
+  // the server HTML and the first client render stay identical (no React
+  // hydration error #418).
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
 
   const [launchForm, setLaunchForm] = useState({
     name: "My Token",
@@ -96,7 +106,9 @@ export default function Home() {
         <section className="mb-8 p-6 bg-white dark:bg-gray-800 rounded-lg shadow">
           <h2 className="text-xl font-semibold mb-4">Wallet Connection</h2>
           <div className="flex flex-wrap gap-4 items-center">
-            {isConnected ? (
+            {!mounted ? (
+              <span className="text-gray-600 dark:text-gray-400">Waiting for wallet&hellip;</span>
+            ) : isConnected ? (
               <>
                 <span className="text-green-600 dark:text-green-400 font-mono text-sm">
                   Connected: {address?.slice(0, 6)}...{address?.slice(-4)}
@@ -163,7 +175,7 @@ export default function Home() {
           </button>
           {ammoraConfig && (
             <pre className="mt-4 p-4 bg-gray-100 dark:bg-gray-900 rounded text-sm overflow-x-auto">
-              {JSON.stringify(ammoraConfig, null, 2)}
+              {safeJsonStringify(ammoraConfig, 2)}
             </pre>
           )}
         </section>
